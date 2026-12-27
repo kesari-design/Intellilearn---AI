@@ -260,9 +260,9 @@ public class GeminiKeyService {
         }
         return List.of(
                 Map.of("id", "GEMINI", "label", "Google Gemini", "defaultModel", "gemini-3.1-flash-lite", "requiresBaseUrl", false, "docsUrl", "https://aistudio.google.com/app/apikey", "keyPrefixHint", "AIza"),
-                Map.of("id", "OPENAI", "label", "OpenAI", "defaultModel", "gpt-4o-mini", "requiresBaseUrl", false, "docsUrl", "https://platform.openai.com/api-keys", "keyPrefixHint", "sk-"),
+                Map.of("id", "OPENAI", "label", "OpenAI", "defaultModel", "gpt-6-luna", "requiresBaseUrl", false, "docsUrl", "https://platform.openai.com/api-keys", "keyPrefixHint", "sk-"),
                 Map.of("id", "GROQ", "label", "Groq", "defaultModel", "openai/gpt-oss-120b", "requiresBaseUrl", false, "docsUrl", "https://console.groq.com/keys", "keyPrefixHint", "gsk_"),
-                Map.of("id", "ANTHROPIC", "label", "Anthropic Claude", "defaultModel", "claude-3-5-sonnet-latest", "requiresBaseUrl", false, "docsUrl", "https://console.anthropic.com/settings/keys", "keyPrefixHint", "sk-ant-"),
+                Map.of("id", "ANTHROPIC", "label", "Anthropic Claude", "defaultModel", "claude-sonnet-5-6", "requiresBaseUrl", false, "docsUrl", "https://console.anthropic.com/settings/keys", "keyPrefixHint", "sk-ant-"),
                 Map.of("id", "CUSTOM", "label", "Custom OpenAI-Compatible API", "defaultModel", "", "requiresBaseUrl", true, "docsUrl", "", "keyPrefixHint", "")
         );
     }

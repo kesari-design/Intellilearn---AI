@@ -18,8 +18,8 @@ export const AI_PROVIDER_CATALOG = [
   {
     id: 'OPENAI',
     label: 'OpenAI',
-    defaultModel: 'gpt-4o-mini',
-    suggestedModels: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini'],
+    defaultModel: 'gpt-6-luna',
+    suggestedModels: ['gpt-6-luna', 'gpt-6.2-sol', 'gpt-6.3-astra'],
     docsUrl: 'https://platform.openai.com/api-keys',
     docsLabel: 'platform.openai.com/api-keys',
     keyPrefixHint: 'sk-',
@@ -38,8 +38,8 @@ export const AI_PROVIDER_CATALOG = [
   {
     id: 'ANTHROPIC',
     label: 'Anthropic Claude',
-    defaultModel: 'claude-3-5-sonnet-latest',
-    suggestedModels: ['claude-3-5-haiku-latest', 'claude-3-5-sonnet-latest'],
+    defaultModel: 'claude-sonnet-5-6',
+    suggestedModels: ['claude-sonnet-5-6', 'claude-haiku-5-5', 'claude-opus-5-6'],
     docsUrl: 'https://console.anthropic.com/settings/keys',
     docsLabel: 'console.anthropic.com/settings/keys',
     keyPrefixHint: 'sk-ant-',

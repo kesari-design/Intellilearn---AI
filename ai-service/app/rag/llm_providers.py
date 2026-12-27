@@ -43,11 +43,11 @@ PROVIDER_REGISTRY: Dict[str, Dict[str, Any]] = {
     "OPENAI": {
         "id": "OPENAI",
         "label": "OpenAI",
-        "defaultModel": "gpt-4o-mini",
+        "defaultModel": "gpt-6-luna",
         "suggestedModels": [
-            "gpt-4o-mini",
-            "gpt-4o",
-            "gpt-4.1-mini",
+            "gpt-6-luna",
+            "gpt-6.2-sol",
+            "gpt-6.3-astra",
         ],
         "baseUrl": "https://api.openai.com/v1",
         "requiresBaseUrl": False,
@@ -71,10 +71,11 @@ PROVIDER_REGISTRY: Dict[str, Dict[str, Any]] = {
     "ANTHROPIC": {
         "id": "ANTHROPIC",
         "label": "Anthropic Claude",
-        "defaultModel": "claude-3-5-sonnet-latest",
+        "defaultModel": "claude-sonnet-5-6",
         "suggestedModels": [
-            "claude-3-5-haiku-latest",
-            "claude-3-5-sonnet-latest",
+            "claude-sonnet-5-6",
+            "claude-haiku-5-5",
+            "claude-opus-5-6",
         ],
         "baseUrl": "https://api.anthropic.com/v1",
         "requiresBaseUrl": False,
@@ -210,11 +211,57 @@ def describe_llm_error(exc: Exception, config: Optional[ProviderConfig] = None) 
     )
 
 
-_GROQ_DEPRECATED_MODELS: Dict[str, str] = {
-    "llama-3.3-70b-versatile": "openai/gpt-oss-120b",
-    "llama-3.1-8b-instant": "openai/gpt-oss-20b",
-    "mixtral-8x7b-32768": "openai/gpt-oss-20b",
+_DEPRECATED_MODELS: Dict[str, Dict[str, str]] = {
+    "GROQ": {
+        "llama-3.3-70b-versatile": "openai/gpt-oss-120b",
+        "llama-3.1-8b-instant": "openai/gpt-oss-20b",
+        "mixtral-8x7b-32768": "openai/gpt-oss-20b",
+    },
+    "ANTHROPIC": {
+        "claude-3-5-sonnet-latest": "claude-sonnet-5-6",
+        "claude-3-5-sonnet-20241022": "claude-sonnet-5-6",
+        "claude-3-5-sonnet-20240620": "claude-sonnet-5-6",
+        "claude-3-5-haiku-latest": "claude-haiku-5-5",
+        "claude-3-5-haiku-20241022": "claude-haiku-5-5",
+    },
+    "OPENAI": {
+        "gpt-4o-mini": "gpt-6-luna",
+        "gpt-4.1-mini": "gpt-6-luna",
+        "gpt-4o": "gpt-6.2-sol",
+        "gpt-4.1": "gpt-6.2-sol",
+    },
 }
+
+
+def _supports_temperature(provider: str, model_name: str) -> bool:
+    low = (model_name or "").strip().lower()
+    if provider == "OPENAI" and low.startswith(("gpt-6", "o1", "o3", "o4")):
+        return False
+    if provider == "ANTHROPIC" and low.startswith("claude-") and not low.startswith(("claude-3", "claude-2")):
+        return False
+    return True
+
+
+def _extract_available_model_ids(provider: str, resp: httpx.Response) -> List[str]:
+    try:
+        payload = resp.json()
+    except Exception:
+        return []
+    if not isinstance(payload, dict):
+        return []
+    if provider == "GEMINI":
+        items = payload.get("models") or []
+        return [
+            str(m.get("name", "")).removeprefix("models/").strip()
+            for m in items
+            if isinstance(m, dict) and m.get("name")
+        ]
+    items = payload.get("data") or []
+    return [
+        str(m.get("id", "")).strip()
+        for m in items
+        if isinstance(m, dict) and m.get("id")
+    ]
 
 
 @dataclass(frozen=True)
@@ -232,9 +279,10 @@ class ProviderConfig:
         prov = self.normalized_provider()
         chosen = (self.model or "").strip()
         if chosen:
-            if prov == "GROQ" and chosen in _GROQ_DEPRECATED_MODELS:
-                replacement = _GROQ_DEPRECATED_MODELS[chosen]
-                logger.info("Remapping deprecated Groq model '%s' -> '%s'", chosen, replacement)
+            remap = _DEPRECATED_MODELS.get(prov) or {}
+            if chosen in remap:
+                replacement = remap[chosen]
+                logger.info("Remapping deprecated %s model '%s' -> '%s'", prov, chosen, replacement)
                 return replacement
             return chosen
         return str(PROVIDER_REGISTRY[prov]["defaultModel"])
@@ -429,7 +477,8 @@ def validate_provider_key(
             "message": "API key format looks invalid. Paste the full key with no spaces.",
         }
 
-    eff_model = (model or "").strip() or str(PROVIDER_REGISTRY[clean_provider]["defaultModel"])
+    raw_model = (model or "").strip() or str(PROVIDER_REGISTRY[clean_provider]["defaultModel"])
+    eff_model = (_DEPRECATED_MODELS.get(clean_provider) or {}).get(raw_model, raw_model)
     if clean_provider == "CUSTOM" and not eff_model:
         return {
             "valid": False,
@@ -452,10 +501,14 @@ def validate_provider_key(
         }
 
     try:
-        with httpx.Client(timeout=httpx.Timeout(12.0, connect=8.0), follow_redirects=False) as client:
+        with httpx.Client(
+            timeout=httpx.Timeout(12.0, connect=8.0),
+            follow_redirects=False,
+            headers={"User-Agent": "IntelliLearnAI/1.0"},
+        ) as client:
             if clean_provider == "GEMINI":
                 resp = client.get(
-                    f"{safe_base}/models?pageSize=1",
+                    f"{safe_base}/models?pageSize=100",
                     headers={"x-goog-api-key": clean_key},
                 )
             elif clean_provider == "ANTHROPIC":
@@ -492,6 +545,20 @@ def validate_provider_key(
 
         if 200 <= resp.status_code < 300:
             label = PROVIDER_REGISTRY[clean_provider]["label"]
+            if clean_provider != "CUSTOM":
+                available = _extract_available_model_ids(clean_provider, resp)
+                normalized_eff = eff_model.removeprefix("models/").strip()
+                if available and normalized_eff not in available:
+                    sample = ", ".join(available[:3])
+                    return {
+                        "valid": False,
+                        "code": "invalid",
+                        "detectedProvider": detected,
+                        "message": (
+                            f"Your {label} key is valid, but model '{eff_model}' is not available on this account. "
+                            f"Try one of: {sample}"
+                        ),
+                    }
             ok_msg = (
                 f"{label} key validated successfully."
                 if label.endswith("API")
@@ -603,6 +670,13 @@ def invoke_llm(
     base_url = cfg.effective_base_url()
 
     if prov == "ANTHROPIC":
+        payload: Dict[str, Any] = {
+            "model": model_name,
+            "max_tokens": 2048,
+            "messages": [{"role": "user", "content": prompt}],
+        }
+        if _supports_temperature(prov, model_name):
+            payload["temperature"] = temperature
         resp = client.post(
             f"{base_url}/messages",
             headers={
@@ -610,12 +684,7 @@ def invoke_llm(
                 "anthropic-version": "2023-06-01",
                 "Content-Type": "application/json",
             },
-            json={
-                "model": model_name,
-                "max_tokens": 2048,
-                "temperature": temperature,
-                "messages": [{"role": "user", "content": prompt}],
-            },
+            json=payload,
         )
         if resp.status_code in (401, 403):
             raise ProviderAuthError("AI_KEY_INVALID: Anthropic rejected the API key.")
@@ -632,17 +701,19 @@ def invoke_llm(
 
     # OPENAI, GROQ, CUSTOM (OpenAI-compatible)
     chat_url = _format_chat_completions_url(base_url)
+    payload = {
+        "model": model_name,
+        "messages": [{"role": "user", "content": prompt}],
+    }
+    if _supports_temperature(prov, model_name):
+        payload["temperature"] = temperature
     resp = client.post(
         chat_url,
         headers={
             "Authorization": f"Bearer {key}",
             "Content-Type": "application/json",
         },
-        json={
-            "model": model_name,
-            "temperature": temperature,
-            "messages": [{"role": "user", "content": prompt}],
-        },
+        json=payload,
     )
     if resp.status_code in (401, 403):
         raise ProviderAuthError(f"AI_KEY_INVALID: {prov} rejected the API key.")

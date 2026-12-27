@@ -100,12 +100,16 @@ def _embedding_key_for_config(cfg: ProviderConfig) -> Optional[str]:
 
 @app.get("/api/v1/health")
 def health():
+    emb_provider = (settings.embedding_provider or "auto").strip().lower()
+    active_emb_model = (
+        settings.gemini_embedding_model if emb_provider == "gemini" else settings.embedding_model
+    )
     return {
         "status": "ok",
         "service": "intellilearn-ai-service",
         "model": settings.gemini_model,
         "embeddingProvider": settings.embedding_provider,
-        "embeddingModel": settings.embedding_model,
+        "embeddingModel": active_emb_model,
         "similarityThreshold": settings.similarity_threshold,
         "geminiConfigured": settings.has_valid_gemini_key(),
     }

@@ -4,7 +4,7 @@ import re
 from typing import List, Optional
 from langchain_core.documents import Document
 from app.rag.chain import _invoke_gemini, answer_with_rag, is_api_key_auth_error
-from app.rag.llm_providers import ProviderConfig
+from app.rag.llm_providers import ProviderConfig, describe_llm_error
 
 
 def _extract_json_array(raw_text: str) -> list:
@@ -102,7 +102,8 @@ def generate_structured_flashcards(
     except Exception as exc:
         if is_api_key_auth_error(exc):
             return {"cards": [], "sufficientContext": False, "errorCode": "AI_KEY_INVALID"}
-        return {"cards": [], "sufficientContext": False}
+        msg = describe_llm_error(exc, provider_config)
+        return {"cards": [], "sufficientContext": False, "errorMessage": msg}
 
 
 def generate_structured_quiz(
@@ -171,7 +172,8 @@ def generate_structured_quiz(
     except Exception as exc:
         if is_api_key_auth_error(exc):
             return {"questions": [], "sufficientContext": False, "errorCode": "AI_KEY_INVALID"}
-        return {"questions": [], "sufficientContext": False}
+        msg = describe_llm_error(exc, provider_config)
+        return {"questions": [], "sufficientContext": False, "errorMessage": msg}
 
 
 def generate_summary(
@@ -237,6 +239,15 @@ def generate_summary(
                     "sufficientContext": False,
                     "errorCode": "AI_KEY_INVALID",
                 }
+            msg = describe_llm_error(exc, provider_config)
+            return {
+                "content": msg,
+                "points": [],
+                "language": language,
+                "citations": citations,
+                "sufficientContext": False,
+                "errorMessage": msg,
+            }
 
     # Structured Exam Notes (Key Terms/Definitions/Facts + Likely Exam Questions)
     if mode == "exam":
@@ -295,6 +306,15 @@ def generate_summary(
                     "sufficientContext": False,
                     "errorCode": "AI_KEY_INVALID",
                 }
+            msg = describe_llm_error(exc, provider_config)
+            return {
+                "content": msg,
+                "examNotes": {"terms": [], "questions": []},
+                "language": language,
+                "citations": citations,
+                "sufficientContext": False,
+                "errorMessage": msg,
+            }
 
     mode_prompts = {
         "short": "Write a crisp 4-sentence executive summary grounded strictly in the context with (p. X) citations. Do not use Markdown headings or ** stars.",
