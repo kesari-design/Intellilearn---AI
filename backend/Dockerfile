@@ -12,4 +12,4 @@ RUN mkdir -p /data/uploads
 ENV UPLOAD_DIR=/data/uploads
 ENV PORT=8080
 EXPOSE 8080
-ENTRYPOINT ["java", "-XX:+UseContainerSupport", "-XX:MaxRAMPercentage=75.0", "-jar", "app.jar"]
+ENTRYPOINT ["sh", "-c", "exec java -XX:+UseContainerSupport -XX:MaxRAMPercentage=${JVM_MAX_RAM_PERCENT:-70.0} -jar app.jar"]
