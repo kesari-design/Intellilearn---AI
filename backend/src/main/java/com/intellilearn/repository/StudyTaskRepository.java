@@ -6,4 +6,5 @@ import java.util.List;
 
 public interface StudyTaskRepository extends JpaRepository<StudyTaskEntity, Long> {
     List<StudyTaskEntity> findByUserIdOrderByTaskDateAscTaskTimeAsc(Long userId);
+    void deleteByUserId(Long userId);
 }

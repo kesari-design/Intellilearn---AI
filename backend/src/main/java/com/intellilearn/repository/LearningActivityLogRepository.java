@@ -7,4 +7,5 @@ import java.util.List;
 
 public interface LearningActivityLogRepository extends JpaRepository<LearningActivityLogEntity, Long> {
     List<LearningActivityLogEntity> findByUserIdAndActivityDateAfterOrderByActivityDateAsc(Long userId, LocalDate after);
+    void deleteByUserId(Long userId);
 }

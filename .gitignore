@@ -1,9 +1,19 @@
 # Environment & secrets (NEVER commit)
 .env
+.env.prod
+*.env.prod
 *.env.local
 frontend/.env
 backend/.env
 ai-service/.env
+*.pem
+*.key
+
+# Deployment runtime state & backups (NEVER commit)
+deployment/oracle/nginx/active.conf
+deployment/oracle/backups/
+backups/
+certbot/
 
 # Node / Vite
 frontend/node_modules/

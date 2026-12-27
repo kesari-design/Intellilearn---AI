@@ -6,4 +6,6 @@ import java.util.List;
 
 public interface FlashcardRepository extends JpaRepository<FlashcardEntity, Long> {
     List<FlashcardEntity> findByUserId(Long userId);
+    void deleteByUserId(Long userId);
+    void deleteByDocumentId(Long documentId);
 }

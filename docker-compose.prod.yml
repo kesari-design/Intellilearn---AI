@@ -1,0 +1,187 @@
+# Production Docker Compose for Oracle Cloud Always Free (Ubuntu ARM64, 2 OCPUs / 12 GB RAM)
+# Usage:
+#   docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+#
+# Security guarantees:
+#   - ONLY ports 80 and 443 are published publicly (through nginx).
+#   - MySQL (3306), Spring Boot (8080), and FastAPI (8000) stay strictly private on intellilearn-internal.
+#   - No seed data or sample student accounts are loaded.
+#   - Persistent named volumes preserve DB rows, PDFs, FAISS vectors, HF model cache, and TLS certs.
+
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: intellilearn-mysql-prod
+    restart: unless-stopped
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --innodb-buffer-pool-size=512M
+      - --max-connections=100
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?MYSQL_ROOT_PASSWORD is required}
+      MYSQL_DATABASE: ${DB_NAME:-intellilearn_db}
+      MYSQL_USER: ${DB_USER:-intellilearn}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
+    volumes:
+      - mysql_data:/var/lib/mysql
+    networks:
+      - intellilearn-internal
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=$$MYSQL_PASSWORD mysqladmin ping -h 127.0.0.1 -u$$MYSQL_USER --silent"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    mem_limit: 1200m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  ai-service:
+    build:
+      context: ./ai-service
+      dockerfile: Dockerfile
+      args:
+        REQ_FILE: ${AI_REQUIREMENTS_FILE:-requirements.txt}
+    container_name: intellilearn-ai-prod
+    restart: unless-stopped
+    environment:
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-huggingface}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2}
+      GEMINI_EMBEDDING_MODEL: ${GEMINI_EMBEDDING_MODEL:-models/gemini-embedding-001}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.1-flash-lite}
+      FAISS_INDEX_DIR: /data/faiss_indexes
+      HF_HOME: /data/hf_cache
+      ALLOWED_ORIGINS: https://${DOMAIN_NAME:?DOMAIN_NAME is required}
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?INTERNAL_API_TOKEN is required}
+      SIMILARITY_THRESHOLD: ${SIMILARITY_THRESHOLD:-1.35}
+    volumes:
+      - faiss_data:/data/faiss_indexes
+      - hf_cache_data:/data/hf_cache
+    networks:
+      - intellilearn-internal
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/v1/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+    mem_limit: 3500m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: intellilearn-backend-prod
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      ai-service:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      PORT: 8080
+      JAVA_TOOL_OPTIONS: "-XX:+UseContainerSupport -XX:MaxRAMPercentage=70.0"
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_NAME: ${DB_NAME:-intellilearn_db}
+      DB_USER: ${DB_USER:-intellilearn}
+      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
+      DB_SSL_MODE: ${DB_SSL_MODE:-PREFERRED}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+      JWT_EXPIRATION_MS: ${JWT_EXPIRATION_MS:-86400000}
+      GEMINI_ENCRYPTION_KEY: ${GEMINI_ENCRYPTION_KEY:?GEMINI_ENCRYPTION_KEY is required}
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?INTERNAL_API_TOKEN is required}
+      AI_SERVICE_URL: http://ai-service:8000/api/v1
+      CORS_ORIGINS: https://${DOMAIN_NAME:?DOMAIN_NAME is required}
+      UPLOAD_DIR: /data/uploads
+      SWAGGER_ENABLED: ${SWAGGER_ENABLED:-false}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      ADMIN_NAME: ${ADMIN_NAME:-IntelliLearn Admin}
+    volumes:
+      - uploads_data:/data/uploads
+    networks:
+      - intellilearn-internal
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/api/v1/health | grep -q '\"status\":\"ok\"'"]
+      interval: 20s
+      timeout: 5s
+      retries: 8
+      start_period: 45s
+    mem_limit: 1800m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  nginx:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: /api/v1
+        VITE_USE_PROTOTYPE_DATA: "false"
+    container_name: intellilearn-nginx-prod
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deployment/oracle/nginx/active.conf:/etc/nginx/conf.d/default.conf:ro
+      - certbot_conf:/etc/letsencrypt:ro
+      - certbot_www:/var/www/certbot:ro
+    networks:
+      - intellilearn-internal
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/nginx-health >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  certbot:
+    image: certbot/certbot:latest
+    container_name: intellilearn-certbot
+    restart: unless-stopped
+    volumes:
+      - certbot_conf:/etc/letsencrypt
+      - certbot_www:/var/www/certbot
+    entrypoint: "/bin/sh -c 'trap exit TERM; while :; do certbot renew --webroot -w /var/www/certbot --quiet; sleep 12h & wait $${!}; done;'"
+    mem_limit: 128m
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+volumes:
+  mysql_data:
+  uploads_data:
+  faiss_data:
+  hf_cache_data:
+  certbot_conf:
+  certbot_www:
+
+networks:
+  intellilearn-internal:
+    driver: bridge

@@ -6,4 +6,5 @@ import java.util.List;
 
 public interface QuizAttemptRepository extends JpaRepository<QuizAttemptEntity, Long> {
     List<QuizAttemptEntity> findByUserIdOrderByCompletedAtDesc(Long userId);
+    void deleteByUserId(Long userId);
 }

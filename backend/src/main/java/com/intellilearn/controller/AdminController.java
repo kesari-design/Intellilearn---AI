@@ -1,37 +1,64 @@
 package com.intellilearn.controller;
 
+import com.intellilearn.entity.ChatSessionEntity;
 import com.intellilearn.entity.DocumentEntity;
 import com.intellilearn.entity.QuizAttemptEntity;
 import com.intellilearn.entity.User;
 import com.intellilearn.repository.*;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.client.RestClient;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 import java.util.*;
 
 @RestController
 @RequestMapping("/api/v1/admin")
 public class AdminController {
+    private static final Logger log = LoggerFactory.getLogger(AdminController.class);
+
     private final UserRepository userRepository;
     private final DocumentRepository documentRepository;
     private final QuizAttemptRepository quizAttemptRepository;
+    private final QuizQuestionRepository quizQuestionRepository;
     private final ChatSessionRepository chatSessionRepository;
+    private final FlashcardRepository flashcardRepository;
+    private final GeneratedSummaryRepository summaryRepository;
+    private final BookmarkRepository bookmarkRepository;
+    private final StudyTaskRepository studyTaskRepository;
+    private final LearningActivityLogRepository activityLogRepository;
     private final RestClient aiServiceClient;
 
     public AdminController(
             UserRepository userRepository,
             DocumentRepository documentRepository,
             QuizAttemptRepository quizAttemptRepository,
+            QuizQuestionRepository quizQuestionRepository,
             ChatSessionRepository chatSessionRepository,
+            FlashcardRepository flashcardRepository,
+            GeneratedSummaryRepository summaryRepository,
+            BookmarkRepository bookmarkRepository,
+            StudyTaskRepository studyTaskRepository,
+            LearningActivityLogRepository activityLogRepository,
             RestClient aiServiceRestClient
     ) {
         this.userRepository = userRepository;
         this.documentRepository = documentRepository;
         this.quizAttemptRepository = quizAttemptRepository;
+        this.quizQuestionRepository = quizQuestionRepository;
         this.chatSessionRepository = chatSessionRepository;
+        this.flashcardRepository = flashcardRepository;
+        this.summaryRepository = summaryRepository;
+        this.bookmarkRepository = bookmarkRepository;
+        this.studyTaskRepository = studyTaskRepository;
+        this.activityLogRepository = activityLogRepository;
         this.aiServiceClient = aiServiceRestClient;
     }
 
@@ -92,6 +119,7 @@ public class AdminController {
         return ResponseEntity.ok(toUserRow(saved, docs));
     }
 
+    @Transactional
     @DeleteMapping("/users/{userId}")
     public ResponseEntity<Void> deleteStudent(Authentication auth, @PathVariable Long userId) {
         User target = userRepository.findById(userId)
@@ -104,7 +132,42 @@ public class AdminController {
             throw new IllegalArgumentException("You cannot delete your own account.");
         }
 
+        // Safely clean up all child records and stored artifacts before deleting the user
+        List<DocumentEntity> docs = documentRepository.findByUserIdOrderByUploadedAtDesc(userId);
+        List<ChatSessionEntity> sessions = chatSessionRepository.findByUserIdOrderByUpdatedAtDesc(userId);
+
+        summaryRepository.deleteByUserId(userId);
+        flashcardRepository.deleteByUserId(userId);
+        bookmarkRepository.deleteByUserId(userId);
+        studyTaskRepository.deleteByUserId(userId);
+        quizAttemptRepository.deleteByUserId(userId);
+        activityLogRepository.deleteByUserId(userId);
+        if (!sessions.isEmpty()) {
+            chatSessionRepository.deleteAll(sessions);
+        }
+
+        for (DocumentEntity doc : docs) {
+            Long docId = doc.getId();
+            summaryRepository.deleteByDocumentId(docId);
+            quizQuestionRepository.deleteByDocumentId(docId);
+            flashcardRepository.deleteByDocumentId(docId);
+            try {
+                if (doc.getStoragePath() != null && !doc.getStoragePath().isBlank()) {
+                    Files.deleteIfExists(Paths.get(doc.getStoragePath()));
+                }
+            } catch (IOException ex) {
+                log.warn("Could not delete stored PDF file for document id={}", docId);
+            }
+            try {
+                aiServiceClient.delete().uri("/documents/{documentId}", docId).retrieve().toBodilessEntity();
+            } catch (Exception ex) {
+                log.warn("Could not remove FAISS index for document id={}", docId);
+            }
+            documentRepository.delete(doc);
+        }
+
         userRepository.delete(target);
+        log.info("Admin deleted student account id={} and {} associated document(s).", userId, docs.size());
         return ResponseEntity.noContent().build();
     }
 

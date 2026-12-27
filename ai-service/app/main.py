@@ -104,6 +104,7 @@ def health():
         "status": "ok",
         "service": "intellilearn-ai-service",
         "model": settings.gemini_model,
+        "embeddingProvider": settings.embedding_provider,
         "embeddingModel": settings.embedding_model,
         "similarityThreshold": settings.similarity_threshold,
         "geminiConfigured": settings.has_valid_gemini_key(),

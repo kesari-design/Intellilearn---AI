@@ -5,7 +5,9 @@ import com.intellilearn.dto.LearningDtos.DocumentDto;
 import com.intellilearn.entity.DocumentEntity;
 import com.intellilearn.entity.User;
 import com.intellilearn.repository.DocumentRepository;
+import com.intellilearn.repository.FlashcardRepository;
 import com.intellilearn.repository.GeneratedSummaryRepository;
+import com.intellilearn.repository.QuizQuestionRepository;
 import com.intellilearn.repository.UserRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -35,6 +37,8 @@ public class DocumentService {
 
     private final DocumentRepository documentRepository;
     private final GeneratedSummaryRepository summaryRepository;
+    private final QuizQuestionRepository quizQuestionRepository;
+    private final FlashcardRepository flashcardRepository;
     private final UserRepository userRepository;
     private final RestClient aiServiceClient;
     private final GeminiKeyService geminiKeyService;
@@ -45,12 +49,16 @@ public class DocumentService {
     public DocumentService(
             DocumentRepository documentRepository,
             GeneratedSummaryRepository summaryRepository,
+            QuizQuestionRepository quizQuestionRepository,
+            FlashcardRepository flashcardRepository,
             UserRepository userRepository,
             RestClient aiServiceRestClient,
             GeminiKeyService geminiKeyService
     ) {
         this.documentRepository = documentRepository;
         this.summaryRepository = summaryRepository;
+        this.quizQuestionRepository = quizQuestionRepository;
+        this.flashcardRepository = flashcardRepository;
         this.userRepository = userRepository;
         this.aiServiceClient = aiServiceRestClient;
         this.geminiKeyService = geminiKeyService;
@@ -164,6 +172,8 @@ public class DocumentService {
             // Best-effort FAISS index cleanup
         }
         summaryRepository.deleteByDocumentId(doc.getId());
+        quizQuestionRepository.deleteByDocumentId(doc.getId());
+        flashcardRepository.deleteByDocumentId(doc.getId());
         documentRepository.delete(doc);
     }
 

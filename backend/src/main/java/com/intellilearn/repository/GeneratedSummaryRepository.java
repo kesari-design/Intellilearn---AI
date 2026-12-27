@@ -13,4 +13,5 @@ public interface GeneratedSummaryRepository extends JpaRepository<GeneratedSumma
     );
 
     void deleteByDocumentId(Long documentId);
+    void deleteByUserId(Long userId);
 }

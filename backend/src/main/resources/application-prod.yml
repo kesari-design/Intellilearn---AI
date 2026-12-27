@@ -1,0 +1,59 @@
+# Production profile — activated via SPRING_PROFILES_ACTIVE=prod
+# Keeps local application.yml defaults completely untouched.
+# Every secret MUST be provided explicitly via environment variables.
+
+server:
+  port: ${PORT:8080}
+  forward-headers-strategy: native
+  error:
+    include-stacktrace: never
+    include-message: never
+
+spring:
+  datasource:
+    url: jdbc:mysql://${DB_HOST}:${DB_PORT:3306}/${DB_NAME}?sslMode=${DB_SSL_MODE:PREFERRED}&allowPublicKeyRetrieval=true&serverTimezone=UTC
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}
+    hikari:
+      maximum-pool-size: ${DB_POOL_MAX:10}
+      minimum-idle: 2
+      connection-timeout: 20000
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+
+springdoc:
+  api-docs:
+    enabled: ${SWAGGER_ENABLED:false}
+  swagger-ui:
+    enabled: ${SWAGGER_ENABLED:false}
+
+intellilearn:
+  jwt:
+    secret: ${JWT_SECRET}
+    expiration-ms: ${JWT_EXPIRATION_MS:86400000}
+  ai-service:
+    base-url: ${AI_SERVICE_URL}
+    internal-token: ${INTERNAL_API_TOKEN}
+  cors:
+    allowed-origins: ${CORS_ORIGINS}
+  storage:
+    upload-dir: ${UPLOAD_DIR:/data/uploads}
+  admin:
+    email: ${ADMIN_EMAIL:}
+    password: ${ADMIN_PASSWORD:}
+    name: ${ADMIN_NAME:IntelliLearn Admin}
+  gemini:
+    encryption-key: ${GEMINI_ENCRYPTION_KEY}
+  swagger:
+    enabled: ${SWAGGER_ENABLED:false}
