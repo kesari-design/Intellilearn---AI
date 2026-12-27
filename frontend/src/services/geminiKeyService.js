@@ -28,8 +28,8 @@ export const AI_PROVIDER_CATALOG = [
   {
     id: 'GROQ',
     label: 'Groq',
-    defaultModel: 'llama-3.3-70b-versatile',
-    suggestedModels: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'mixtral-8x7b-32768'],
+    defaultModel: 'openai/gpt-oss-120b',
+    suggestedModels: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b'],
     docsUrl: 'https://console.groq.com/keys',
     docsLabel: 'console.groq.com/keys',
     keyPrefixHint: 'gsk_',

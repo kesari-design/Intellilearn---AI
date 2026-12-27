@@ -18,6 +18,7 @@ _shared_http_client = httpx.Client(
     timeout=httpx.Timeout(45.0, connect=10.0),
     follow_redirects=False,
     limits=httpx.Limits(max_connections=40, max_keepalive_connections=20),
+    headers={"User-Agent": "IntelliLearnAI/1.0"},
 )
 
 SUPPORTED_PROVIDERS = ("GEMINI", "OPENAI", "GROQ", "ANTHROPIC", "CUSTOM")
@@ -56,11 +57,11 @@ PROVIDER_REGISTRY: Dict[str, Dict[str, Any]] = {
     "GROQ": {
         "id": "GROQ",
         "label": "Groq",
-        "defaultModel": "llama-3.3-70b-versatile",
+        "defaultModel": "openai/gpt-oss-120b",
         "suggestedModels": [
-            "llama-3.3-70b-versatile",
-            "llama-3.1-8b-instant",
-            "mixtral-8x7b-32768",
+            "openai/gpt-oss-120b",
+            "openai/gpt-oss-20b",
+            "qwen/qwen3.8-27b",
         ],
         "baseUrl": "https://api.groq.com/openai/v1",
         "requiresBaseUrl": False,
@@ -209,6 +210,13 @@ def describe_llm_error(exc: Exception, config: Optional[ProviderConfig] = None) 
     )
 
 
+_GROQ_DEPRECATED_MODELS: Dict[str, str] = {
+    "llama-3.3-70b-versatile": "openai/gpt-oss-120b",
+    "llama-3.1-8b-instant": "openai/gpt-oss-20b",
+    "mixtral-8x7b-32768": "openai/gpt-oss-20b",
+}
+
+
 @dataclass(frozen=True)
 class ProviderConfig:
     provider: str = "GEMINI"
@@ -224,6 +232,10 @@ class ProviderConfig:
         prov = self.normalized_provider()
         chosen = (self.model or "").strip()
         if chosen:
+            if prov == "GROQ" and chosen in _GROQ_DEPRECATED_MODELS:
+                replacement = _GROQ_DEPRECATED_MODELS[chosen]
+                logger.info("Remapping deprecated Groq model '%s' -> '%s'", chosen, replacement)
+                return replacement
             return chosen
         return str(PROVIDER_REGISTRY[prov]["defaultModel"])
 
