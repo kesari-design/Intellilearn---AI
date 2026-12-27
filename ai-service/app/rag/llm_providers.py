@@ -1,39 +1,24 @@
+from __future__ import annotations
 from dataclasses import dataclass
-import hashlib
 import ipaddress
+import logging
+import re
 import socket
-import threading
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 import httpx
-from langchain_google_genai import ChatGoogleGenerativeAI
 from app.config import settings
 
-_llm_lock = threading.Lock()
-_gemini_llm_cache: Dict[str, ChatGoogleGenerativeAI] = {}
+logger = logging.getLogger(__name__)
+
+_MODEL_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
+_SECRET_ECHO_PATTERN = re.compile(r"(AIza[0-9A-Za-z_-]{10,}|sk-[0-9A-Za-z_-]{10,}|gsk_[0-9A-Za-z_-]{10,})")
+
 _shared_http_client = httpx.Client(
-    timeout=httpx.Timeout(60.0, connect=10.0),
+    timeout=httpx.Timeout(45.0, connect=10.0),
     follow_redirects=False,
     limits=httpx.Limits(max_connections=40, max_keepalive_connections=20),
 )
-
-
-def _get_gemini_llm(api_key: str, model_name: str, temperature: float) -> ChatGoogleGenerativeAI:
-    key_hash = hashlib.sha256(api_key.encode("utf-8")).hexdigest()
-    cache_key = f"{key_hash}:{model_name}:{temperature}"
-    with _llm_lock:
-        cached = _gemini_llm_cache.get(cache_key)
-        if cached is not None:
-            return cached
-        if len(_gemini_llm_cache) > 64:
-            _gemini_llm_cache.clear()
-        client = ChatGoogleGenerativeAI(
-            model=model_name,
-            google_api_key=api_key,
-            temperature=temperature,
-        )
-        _gemini_llm_cache[cache_key] = client
-        return client
 
 SUPPORTED_PROVIDERS = ("GEMINI", "OPENAI", "GROQ", "ANTHROPIC", "CUSTOM")
 
@@ -119,8 +104,109 @@ class ProviderAuthError(RuntimeError):
     """Raised when an upstream LLM provider rejects the student's API key."""
 
 
+class ProviderRequestError(RuntimeError):
+    """Raised when an upstream LLM provider returns a non-2xx or blocked response."""
+
+    def __init__(self, provider: str, model: str, status_code: Optional[int], reason: str = ""):
+        self.provider = provider
+        self.model = model
+        self.status_code = status_code
+        self.reason = reason
+        detail = f"{provider} ({model}) HTTP {status_code}: {reason}" if status_code else f"{provider} ({model}): {reason}"
+        super().__init__(detail)
+
+
 class UnsafeBaseUrlError(ValueError):
     """Raised when a custom Base URL fails SSRF safety checks."""
+
+
+def _sanitize_error_text(text: str) -> str:
+    cleaned = _SECRET_ECHO_PATTERN.sub("[REDACTED]", (text or "").strip())
+    return " ".join(cleaned.split())[:220]
+
+
+def _extract_provider_error_reason(resp: httpx.Response) -> str:
+    try:
+        payload = resp.json()
+        if isinstance(payload, dict):
+            err = payload.get("error")
+            if isinstance(err, dict):
+                parts = [str(err.get("status") or ""), str(err.get("message") or "")]
+                return _sanitize_error_text(" - ".join(p for p in parts if p))
+            if isinstance(err, str):
+                return _sanitize_error_text(err)
+            msg = payload.get("message")
+            if msg:
+                return _sanitize_error_text(str(msg))
+    except Exception:
+        pass
+    return _sanitize_error_text(resp.text or "")
+
+
+def describe_llm_error(exc: Exception, config: Optional[ProviderConfig] = None) -> str:
+    """Logs sanitized provider failure metadata and returns an actionable user message."""
+    prov = config.normalized_provider() if config else "AI"
+    model = config.effective_model() if config else ""
+    status_code: Optional[int] = None
+    reason = ""
+    if isinstance(exc, ProviderRequestError):
+        prov = exc.provider or prov
+        model = exc.model or model
+        status_code = exc.status_code
+        reason = exc.reason
+    elif isinstance(exc, httpx.HTTPStatusError):
+        status_code = exc.response.status_code
+        reason = _extract_provider_error_reason(exc.response)
+    else:
+        reason = _sanitize_error_text(str(exc))
+
+    logger.warning(
+        "LLM request failed: provider=%s model=%s type=%s status=%s reason=%s",
+        prov,
+        model or "default",
+        type(exc).__name__,
+        status_code,
+        reason,
+    )
+
+    low = reason.lower()
+    model_label = model or "default"
+    if isinstance(exc, httpx.TimeoutException) or "timeout" in low or "deadline" in low:
+        return (
+            f"The AI language model timed out while generating a response ({prov} / {model_label}). "
+            "Please try again."
+        )
+    if status_code == 429 or "resource_exhausted" in low or "quota" in low or "rate limit" in low:
+        return (
+            f"The AI provider rate limit or quota was exceeded for {prov} ({model_label}). "
+            "Please wait a moment and try again, or switch models in Settings."
+        )
+    if (
+        status_code == 404
+        or "not found" in low
+        or "not supported" in low
+        or "model_not_found" in low
+        or "decommissioned" in low
+    ):
+        return (
+            f"The selected AI model '{model_label}' on {prov} is unavailable or unsupported for your API key. "
+            "Open Settings and select an active model (e.g., gemini-3.1-flash-lite)."
+        )
+    if status_code == 503 or "overloaded" in low or "unavailable" in low:
+        return f"The AI provider ({prov}) is temporarily overloaded. Please try again in a few seconds."
+    if "blocked" in low or "safety" in low:
+        return f"{prov} ({model_label}) blocked this response due to safety filters. Try rephrasing your question."
+    if status_code == 400 or "invalid_argument" in low:
+        return (
+            f"{prov} ({model_label}) rejected this request (HTTP 400). "
+            "Verify your selected model name in Settings or try rephrasing your question."
+        )
+
+    tag = f"HTTP {status_code}" if status_code else type(exc).__name__
+    return (
+        f"The AI language model could not complete this request right now ({prov} / {model_label}, {tag}). "
+        "Please verify your API key, selected model, and network connectivity, then try again."
+    )
 
 
 @dataclass(frozen=True)
@@ -454,16 +540,56 @@ def invoke_llm(
         raise ValueError("AI_KEY_REQUIRED")
 
     model_name = cfg.effective_model()
+    client = _shared_http_client
 
     if prov == "GEMINI":
-        llm = _get_gemini_llm(key, model_name, temperature)
-        response = llm.invoke(prompt)
-        return response.content if isinstance(response.content, str) else str(response.content)
+        clean_model = model_name.removeprefix("models/").strip()
+        if not clean_model or not _MODEL_ID_PATTERN.match(clean_model):
+            raise ProviderRequestError(prov, model_name, 400, "Invalid Gemini model identifier.")
+        base_url = str(PROVIDER_REGISTRY["GEMINI"]["baseUrl"]).rstrip("/")
+        resp = client.post(
+            f"{base_url}/models/{clean_model}:generateContent",
+            headers={
+                "x-goog-api-key": key,
+                "Content-Type": "application/json",
+            },
+            json={
+                "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                "generationConfig": {"temperature": temperature},
+            },
+        )
+        if resp.status_code in (401, 403):
+            raise ProviderAuthError("AI_KEY_INVALID: Google Gemini rejected the API key.")
+        if resp.status_code >= 400:
+            reason = _extract_provider_error_reason(resp)
+            if resp.status_code == 400 and (
+                "api_key_invalid" in reason.lower() or "api key not valid" in reason.lower()
+            ):
+                raise ProviderAuthError("AI_KEY_INVALID: Google Gemini rejected the API key.")
+            raise ProviderRequestError(prov, clean_model, resp.status_code, reason)
+        data = resp.json()
+        candidates = data.get("candidates") or []
+        if not candidates:
+            feedback = data.get("promptFeedback") or {}
+            block_reason = str(feedback.get("blockReason") or "empty response")
+            raise ProviderRequestError(prov, clean_model, None, f"blocked: {block_reason}")
+        first = candidates[0] if isinstance(candidates[0], dict) else {}
+        content_obj = first.get("content") or {}
+        parts = content_obj.get("parts") or []
+        texts = [
+            str(p.get("text", ""))
+            for p in parts
+            if isinstance(p, dict) and not p.get("thought") and p.get("text")
+        ]
+        joined = "".join(texts).strip()
+        if not joined:
+            finish_reason = str(first.get("finishReason") or "empty response")
+            raise ProviderRequestError(prov, clean_model, None, f"empty: {finish_reason}")
+        return joined
 
     # Re-validate custom Base URL right before making outbound calls (mitigates DNS rebinding)
     base_url = cfg.effective_base_url()
 
-    client = _shared_http_client
     if prov == "ANTHROPIC":
         resp = client.post(
             f"{base_url}/messages",
@@ -481,7 +607,8 @@ def invoke_llm(
         )
         if resp.status_code in (401, 403):
             raise ProviderAuthError("AI_KEY_INVALID: Anthropic rejected the API key.")
-        resp.raise_for_status()
+        if resp.status_code >= 400:
+            raise ProviderRequestError(prov, model_name, resp.status_code, _extract_provider_error_reason(resp))
         data = resp.json()
         blocks = data.get("content") or []
         parts = [
@@ -507,11 +634,12 @@ def invoke_llm(
     )
     if resp.status_code in (401, 403):
         raise ProviderAuthError(f"AI_KEY_INVALID: {prov} rejected the API key.")
-    resp.raise_for_status()
+    if resp.status_code >= 400:
+        raise ProviderRequestError(prov, model_name, resp.status_code, _extract_provider_error_reason(resp))
     data = resp.json()
     choices = data.get("choices") or []
     if not choices:
-        raise RuntimeError("AI provider returned an empty response.")
+        raise ProviderRequestError(prov, model_name, None, "AI provider returned an empty response.")
     message = choices[0].get("message") or {}
     content = message.get("content", "")
     return content if isinstance(content, str) else str(content)

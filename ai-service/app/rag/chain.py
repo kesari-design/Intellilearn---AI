@@ -3,6 +3,7 @@ from typing import List, Optional, Tuple
 from langchain_core.documents import Document
 from app.rag.llm_providers import (
     ProviderConfig,
+    describe_llm_error,
     has_effective_key,
     invoke_llm,
     is_api_key_auth_error,
@@ -125,10 +126,7 @@ def answer_with_rag(
                 latencyMs=elapsed_ms,
             )
         return ChatQueryResponse(
-            content=(
-                "The AI language model could not complete this request right now. "
-                "Please verify your API key, selected model, and network connectivity, then try again."
-            ),
+            content=describe_llm_error(exc, cfg),
             language=language,
             citations=citations,
             followUps=[],
