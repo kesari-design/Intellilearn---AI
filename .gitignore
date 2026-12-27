@@ -1,0 +1,29 @@
+# Environment & secrets (NEVER commit)
+.env
+*.env.local
+frontend/.env
+backend/.env
+ai-service/.env
+
+# Node / Vite
+frontend/node_modules/
+frontend/dist/
+
+# Java / Maven
+backend/target/
+*.jar
+*.class
+
+# Python / AI artifacts
+ai-service/.venv/
+__pycache__/
+*.pyc
+ai-service/faiss_indexes/
+backend/uploads/
+evaluation/results.json
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,32 @@
+{
+  "_note": "Template dataset ONLY. Replace with your own verified university PDF ground-truth questions before running IEEE experiments. Do NOT report template entries as experimental results.",
+  "samples": [
+    {
+      "id": "sample-en-1",
+      "documentId": "1",
+      "language": "en",
+      "query": "Replace with a real in-document question from your uploaded PDF",
+      "relevantPages": [1],
+      "answerable": true,
+      "referenceAnswer": "Ground-truth answer copied/verified from the PDF page."
+    },
+    {
+      "id": "sample-oos-1",
+      "documentId": "1",
+      "language": "en",
+      "query": "Who won the 2022 FIFA World Cup?",
+      "relevantPages": [],
+      "answerable": false,
+      "referenceAnswer": "I could not find sufficient information about this topic in your uploaded document."
+    },
+    {
+      "id": "sample-te-1",
+      "documentId": "1",
+      "language": "te",
+      "query": "మీ PDFలోని ప్రధాన అంశాన్ని వివరించండి",
+      "relevantPages": [1],
+      "answerable": true,
+      "referenceAnswer": "PDF పేజీ ఆధారంగా ధృవీకరించిన సమాధానం."
+    }
+  ]
+}
