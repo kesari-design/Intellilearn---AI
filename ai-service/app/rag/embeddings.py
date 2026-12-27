@@ -7,6 +7,7 @@ from app.config import settings
 logger = logging.getLogger(__name__)
 
 _hf_cache: Optional[Embeddings] = None
+_hf_unavailable: bool = False
 _gemini_cache: Dict[str, Embeddings] = {}
 
 
@@ -34,10 +35,10 @@ def get_embedding_model(api_key: Optional[str] = None) -> Embeddings:
     - In "auto" mode, prefers Hugging Face sentence-transformers and falls back
       cleanly to Gemini multilingual embeddings (models/gemini-embedding-001)
       if local torch/sklearn DLLs are blocked by OS Application Control policies.
-    - When falling back to Gemini embeddings, uses the per-request student API key
-      when provided (never mutating global settings or leaking keys between users).
+    - Remembers when local HuggingFaceEmbeddings is unavailable so subsequent
+      queries skip the failing import/exception overhead.
     """
-    global _hf_cache
+    global _hf_cache, _hf_unavailable
     provider = (settings.embedding_provider or "auto").strip().lower()
     effective_key = (api_key or "").strip() or (
         settings.gemini_api_key if settings.has_valid_gemini_key() else ""
@@ -51,6 +52,11 @@ def get_embedding_model(api_key: Optional[str] = None) -> Embeddings:
     if _hf_cache is not None:
         return _hf_cache
 
+    if _hf_unavailable and provider != "huggingface":
+        if not effective_key:
+            raise ValueError("Local embeddings unavailable and no Gemini API key provided.")
+        return _get_gemini_embeddings(effective_key)
+
     try:
         from langchain_community.embeddings import HuggingFaceEmbeddings
         _hf_cache = HuggingFaceEmbeddings(
@@ -61,8 +67,9 @@ def get_embedding_model(api_key: Optional[str] = None) -> Embeddings:
     except Exception as exc:
         if provider == "huggingface" or not effective_key:
             raise
+        _hf_unavailable = True
         logger.warning(
-            "Local HuggingFaceEmbeddings unavailable (%s); using multilingual Gemini embeddings (%s).",
+            "Local HuggingFaceEmbeddings unavailable (%s); caching fallback to Gemini embeddings (%s).",
             exc,
             settings.gemini_embedding_model,
         )

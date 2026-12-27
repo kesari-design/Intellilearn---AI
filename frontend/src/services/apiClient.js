@@ -61,16 +61,25 @@ export async function apiRequest(endpoint, { method = 'GET', body, headers = {},
     error.status = response.status;
     error.code = errorPayload.code || error.code;
     error.payload = errorPayload;
-    if (
-      typeof window !== 'undefined' &&
-      (errorPayload.code === 'AI_KEY_REQUIRED' ||
-        errorPayload.code === 'AI_KEY_INVALID' ||
-        errorPayload.code === 'GEMINI_KEY_REQUIRED' ||
-        errorPayload.code === 'GEMINI_KEY_INVALID')
-    ) {
-      window.dispatchEvent(
-        new CustomEvent('intellilearn:gemini-key-invalid', { detail: errorPayload })
-      );
+    if (typeof window !== 'undefined') {
+      const code = errorPayload.code;
+      if (
+        code === 'AI_KEY_REQUIRED' ||
+        code === 'AI_KEY_INVALID' ||
+        code === 'GEMINI_KEY_REQUIRED' ||
+        code === 'GEMINI_KEY_INVALID'
+      ) {
+        window.dispatchEvent(
+          new CustomEvent('intellilearn:gemini-key-invalid', { detail: errorPayload })
+        );
+      } else if (
+        token &&
+        !endpoint.startsWith('/auth/') &&
+        (response.status === 401 ||
+          (response.status === 403 && !errorPayload.message && !errorPayload.code))
+      ) {
+        window.dispatchEvent(new CustomEvent('intellilearn:session-expired'));
+      }
     }
     throw error;
   }

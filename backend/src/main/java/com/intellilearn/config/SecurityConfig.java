@@ -35,6 +35,9 @@ public class SecurityConfig {
     @Value("${intellilearn.ai-service.base-url}")
     private String aiServiceBaseUrl;
 
+    @Value("${intellilearn.ai-service.internal-token:}")
+    private String aiServiceInternalToken;
+
     public SecurityConfig(JwtAuthFilter jwtAuthFilter, RateLimitFilter rateLimitFilter) {
         this.jwtAuthFilter = jwtAuthFilter;
         this.rateLimitFilter = rateLimitFilter;
@@ -90,9 +93,12 @@ public class SecurityConfig {
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(10_000);
         factory.setReadTimeout(120_000);
-        return RestClient.builder()
+        RestClient.Builder builder = RestClient.builder()
                 .baseUrl(aiServiceBaseUrl)
-                .requestFactory(factory)
-                .build();
+                .requestFactory(factory);
+        if (aiServiceInternalToken != null && !aiServiceInternalToken.isBlank()) {
+            builder.defaultHeader("X-Internal-Token", aiServiceInternalToken.trim());
+        }
+        return builder.build();
     }
 }

@@ -1,4 +1,4 @@
-import { apiRequest, simulateLatency, USE_PROTOTYPE_DATA } from './apiClient';
+import { API_BASE_URL, apiRequest, getAuthToken, simulateLatency, USE_PROTOTYPE_DATA } from './apiClient';
 import { sampleDocuments } from '../data/prototype/sampleDocuments';
 
 const STORAGE_KEY = 'intellilearn_proto_documents';
@@ -149,11 +149,32 @@ export function resetPrototypeDocuments() {
   return initial;
 }
 
-export function triggerDocumentDownload(doc) {
+export async function triggerDocumentDownload(doc) {
   if (!doc) return;
-  const local = sessionFileMap.get(doc.id);
   const anchor = document.createElement('a');
 
+  if (!USE_PROTOTYPE_DATA) {
+    const token = getAuthToken();
+    const response = await fetch(`${API_BASE_URL}/documents/${doc.id}/download`, {
+      method: 'GET',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      throw new Error(payload.message || `Download failed (${response.status})`);
+    }
+    const blob = await response.blob();
+    const blobUrl = URL.createObjectURL(blob);
+    anchor.href = blobUrl;
+    anchor.download = doc.fileName || `${doc.title}.pdf`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+    return;
+  }
+
+  const local = sessionFileMap.get(doc.id);
   if (local?.url) {
     anchor.href = local.url;
     anchor.download = doc.fileName || `${doc.title}.pdf`;

@@ -150,9 +150,13 @@ export default function DocumentsPage() {
     }
   };
 
-  const handleDownload = (doc) => {
-    triggerDocumentDownload(doc);
-    toast.info(`${t('documents.downloadStarted')} ${doc.fileName}`);
+  const handleDownload = async (doc) => {
+    try {
+      await triggerDocumentDownload(doc);
+      toast.info(`${t('documents.downloadStarted')} ${doc.fileName}`);
+    } catch (err) {
+      toast.error(err?.message || t('states.errorDescription'));
+    }
   };
 
   const handleRetryIndexing = async (doc) => {

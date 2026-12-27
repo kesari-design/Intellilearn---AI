@@ -32,9 +32,36 @@ function deriveInitialKeyStatus(session) {
   };
 }
 
+function isTokenStaleForLiveMode(token) {
+  if (!token || USE_PROTOTYPE_DATA) return false;
+  if (token.endsWith('.prototype-signature')) return true;
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) return true;
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const payload = JSON.parse(atob(base64));
+    if (typeof payload.exp === 'number' && payload.exp * 1000 <= Date.now()) {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  return false;
+}
+
+function loadValidInitialSession() {
+  const stored = authService.getStoredSession();
+  if (!stored) return null;
+  if (isTokenStaleForLiveMode(stored.token)) {
+    authService.logout();
+    return null;
+  }
+  return stored;
+}
+
 export function AuthProvider({ children }) {
-  const [session, setSession] = useState(() => authService.getStoredSession());
-  const [geminiKeyStatus, setGeminiKeyStatusState] = useState(() => deriveInitialKeyStatus(authService.getStoredSession()));
+  const [session, setSession] = useState(() => loadValidInitialSession());
+  const [geminiKeyStatus, setGeminiKeyStatusState] = useState(() => deriveInitialKeyStatus(loadValidInitialSession()));
   const [geminiKeyLoading, setGeminiKeyLoading] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -110,7 +137,16 @@ export function AuthProvider({ children }) {
       });
     };
     window.addEventListener('intellilearn:gemini-key-invalid', handleInvalidKey);
-    return () => window.removeEventListener('intellilearn:gemini-key-invalid', handleInvalidKey);
+    const handleSessionExpired = () => {
+      authService.logout();
+      setSession(null);
+      setGeminiKeyStatusState(null);
+    };
+    window.addEventListener('intellilearn:session-expired', handleSessionExpired);
+    return () => {
+      window.removeEventListener('intellilearn:gemini-key-invalid', handleInvalidKey);
+      window.removeEventListener('intellilearn:session-expired', handleSessionExpired);
+    };
   }, [syncUserKeyMetadata]);
 
   const login = useCallback(async (credentials) => {

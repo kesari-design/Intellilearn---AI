@@ -10,8 +10,13 @@ import com.intellilearn.repository.UserRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.Resource;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.LinkedMultiValueMap;
+import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -103,6 +108,28 @@ public class DocumentService {
         return toDto(doc);
     }
 
+    public record DownloadPayload(Resource resource, String fileName) {}
+
+    public DownloadPayload loadPdfForDownload(String email, Long documentId) {
+        User user = getUser(email);
+        DocumentEntity doc = documentRepository.findById(documentId)
+                .orElseThrow(() -> new IllegalArgumentException("Document not found."));
+        if (!doc.getUser().getId().equals(user.getId())) {
+            throw new SecurityException("Not authorized to download this document.");
+        }
+        if (doc.getStoragePath() == null || doc.getStoragePath().isBlank()) {
+            throw new IllegalArgumentException("Document file is unavailable.");
+        }
+        Path path = Paths.get(doc.getStoragePath()).toAbsolutePath();
+        if (!Files.exists(path)) {
+            throw new IllegalArgumentException("Document file is missing from storage. Please re-upload this PDF.");
+        }
+        String safeFileName = (doc.getFileName() == null || doc.getFileName().isBlank())
+                ? "document.pdf"
+                : doc.getFileName().replaceAll("[^a-zA-Z0-9._ -]", "_");
+        return new DownloadPayload(new FileSystemResource(path), safeFileName);
+    }
+
     @Transactional
     public DocumentDto reindex(String email, Long documentId) {
         User user = getUser(email);
@@ -143,24 +170,30 @@ public class DocumentService {
     @SuppressWarnings("unchecked")
     private void runAiIngestion(DocumentEntity doc) {
         try {
-            String absPath = Paths.get(doc.getStoragePath()).toAbsolutePath().toString();
+            Path absPath = Paths.get(doc.getStoragePath()).toAbsolutePath();
             String provider = geminiKeyService.resolveProvider(doc.getUser());
             String apiKey = "GEMINI".equals(provider)
                     ? geminiKeyService.getOptionalDecryptedKey(doc.getUser())
                     : null;
-            RestClient.RequestBodySpec req = aiServiceClient.post().uri("/ingest");
-            if (apiKey != null) {
+
+            // Stream PDF bytes over multipart HTTP so separate cloud containers
+            // (Spring Boot and FastAPI on Render/Railway) never depend on a shared filesystem.
+            MultiValueMap<String, Object> multipartBody = new LinkedMultiValueMap<>();
+            multipartBody.add("file", new FileSystemResource(absPath));
+            multipartBody.add("documentId", String.valueOf(doc.getId()));
+            multipartBody.add("docTitle", doc.getTitle());
+            multipartBody.add("enableOcr", "true");
+
+            RestClient.RequestBodySpec req = aiServiceClient.post()
+                    .uri("/ingest-upload")
+                    .contentType(MediaType.MULTIPART_FORM_DATA);
+            if (apiKey != null && !apiKey.isBlank()) {
                 req.header(GeminiKeyService.HEADER_PROVIDER, "GEMINI");
                 req.header(GeminiKeyService.HEADER_API_KEY, apiKey);
                 req.header(GeminiKeyService.HEADER_NAME, apiKey);
             }
             Map<String, Object> result = req
-                    .body(Map.of(
-                            "documentId", doc.getId(),
-                            "docTitle", doc.getTitle(),
-                            "filePath", absPath,
-                            "enableOcr", true
-                    ))
+                    .body(multipartBody)
                     .retrieve()
                     .body(Map.class);
 

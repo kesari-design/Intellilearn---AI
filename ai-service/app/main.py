@@ -1,5 +1,8 @@
+import hmac
+import os
+import tempfile
 from typing import Optional
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from app.config import settings
@@ -56,6 +59,17 @@ class KeyValidateBody(BaseModel):
     baseUrl: Optional[str] = ""
 
 
+def _verify_internal_token(
+    x_internal_token: Optional[str] = Header(default=None, alias="X-Internal-Token"),
+) -> None:
+    expected = (settings.internal_api_token or "").strip()
+    if not expected:
+        return  # Local development mode (token unset)
+    provided = (x_internal_token or "").strip()
+    if not provided or not hmac.compare_digest(provided, expected):
+        raise HTTPException(status_code=403, detail="Forbidden: invalid internal service token.")
+
+
 def _extract_provider_config(
     x_ai_provider: Optional[str] = None,
     x_ai_api_key: Optional[str] = None,
@@ -96,12 +110,12 @@ def health():
     }
 
 
-@app.get("/api/v1/keys/providers")
+@app.get("/api/v1/keys/providers", dependencies=[Depends(_verify_internal_token)])
 def get_providers():
     return {"providers": list_provider_metadata()}
 
 
-@app.post("/api/v1/keys/validate")
+@app.post("/api/v1/keys/validate", dependencies=[Depends(_verify_internal_token)])
 def validate_key(
     body: Optional[KeyValidateBody] = None,
     x_ai_provider: Optional[str] = Header(default=None, alias="X-AI-Provider"),
@@ -123,7 +137,7 @@ def validate_key(
     )
 
 
-@app.post("/api/v1/gemini/validate")
+@app.post("/api/v1/gemini/validate", dependencies=[Depends(_verify_internal_token)])
 def validate_gemini_key(x_gemini_api_key: Optional[str] = Header(default=None, alias="X-Gemini-Api-Key")):
     return validate_provider_key(
         provider="GEMINI",
@@ -131,7 +145,67 @@ def validate_gemini_key(x_gemini_api_key: Optional[str] = Header(default=None, a
     )
 
 
-@app.post("/api/v1/ingest", response_model=IngestResponse)
+@app.post("/api/v1/ingest-upload", response_model=IngestResponse, dependencies=[Depends(_verify_internal_token)])
+async def ingest_uploaded_document(
+    file: UploadFile = File(...),
+    documentId: str = Form(...),
+    docTitle: str = Form("Study Document"),
+    enableOcr: bool = Form(True),
+    x_ai_provider: Optional[str] = Header(default=None, alias="X-AI-Provider"),
+    x_ai_api_key: Optional[str] = Header(default=None, alias="X-AI-Api-Key"),
+    x_gemini_api_key: Optional[str] = Header(default=None, alias="X-Gemini-Api-Key"),
+):
+    filename = (file.filename or "document.pdf").strip()
+    if not filename.lower().endswith(".pdf"):
+        raise HTTPException(status_code=400, detail="Only PDF files (.pdf) are allowed.")
+
+    tmp_path = ""
+    try:
+        content = await file.read()
+        if not content:
+            raise HTTPException(status_code=400, detail="Uploaded PDF file cannot be empty.")
+        if len(content) > 50 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="PDF file exceeds the 50 MB limit.")
+
+        with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tmp:
+            tmp.write(content)
+            tmp_path = tmp.name
+
+        cfg = _extract_provider_config(
+            x_ai_provider=x_ai_provider,
+            x_ai_api_key=x_ai_api_key,
+            x_gemini_api_key=x_gemini_api_key,
+        )
+        pages, used_ocr = parse_pdf_pages(tmp_path, enable_ocr=enableOcr)
+        chunks = chunk_pages(pages, str(documentId), docTitle)
+        indexed = index_document_chunks(
+            str(documentId),
+            chunks,
+            api_key=_embedding_key_for_config(cfg),
+        )
+        excerpt = pages[0]["text"][:280].strip() if pages else ""
+        return IngestResponse(
+            documentId=str(documentId),
+            pagesProcessed=len(pages),
+            chunksIndexed=indexed,
+            usedOcr=used_ocr,
+            excerpt=excerpt,
+        )
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Ingestion failed: {exc}") from exc
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+
+@app.post("/api/v1/ingest", response_model=IngestResponse, dependencies=[Depends(_verify_internal_token)])
 def ingest_document(
     req: IngestRequest,
     x_ai_provider: Optional[str] = Header(default=None, alias="X-AI-Provider"),
@@ -165,13 +239,13 @@ def ingest_document(
         raise HTTPException(status_code=500, detail=f"Ingestion failed: {exc}") from exc
 
 
-@app.delete("/api/v1/documents/{document_id}")
+@app.delete("/api/v1/documents/{document_id}", dependencies=[Depends(_verify_internal_token)])
 def delete_index(document_id: str):
     removed = delete_document_index(document_id)
     return {"documentId": document_id, "indexRemoved": removed}
 
 
-@app.post("/api/v1/chat/query", response_model=ChatQueryResponse)
+@app.post("/api/v1/chat/query", response_model=ChatQueryResponse, dependencies=[Depends(_verify_internal_token)])
 def chat_query(
     req: ChatQueryRequest,
     x_ai_provider: Optional[str] = Header(default=None, alias="X-AI-Provider"),
@@ -207,7 +281,7 @@ def chat_query(
     )
 
 
-@app.get("/api/v1/summaries/{document_id}")
+@app.get("/api/v1/summaries/{document_id}", dependencies=[Depends(_verify_internal_token)])
 def get_summary(
     document_id: str,
     lang: str = "en",
@@ -232,7 +306,7 @@ def get_summary(
     return generate_summary(docs, mode=mode, language=lang, provider_config=cfg)
 
 
-@app.post("/api/v1/summaries/{document_id}/regenerate")
+@app.post("/api/v1/summaries/{document_id}/regenerate", dependencies=[Depends(_verify_internal_token)])
 def regenerate_summary(
     document_id: str,
     lang: str = "en",
@@ -257,7 +331,7 @@ def regenerate_summary(
     return generate_summary(docs, mode=mode, language=lang, provider_config=cfg)
 
 
-@app.post("/api/v1/generate/flashcards")
+@app.post("/api/v1/generate/flashcards", dependencies=[Depends(_verify_internal_token)])
 def generate_flashcards(
     req: GenerateRequest,
     x_ai_provider: Optional[str] = Header(default=None, alias="X-AI-Provider"),
@@ -267,19 +341,21 @@ def generate_flashcards(
     x_gemini_api_key: Optional[str] = Header(default=None, alias="X-Gemini-Api-Key"),
 ):
     cfg = _extract_provider_config(x_ai_provider, x_ai_api_key, x_ai_model, x_ai_base_url, x_gemini_api_key)
-    docs = retrieve_relevant_chunks(
-        "key definitions, facts, concepts, dates, names, and takeaways",
-        [str(req.documentId)],
-        top_k=8,
-        threshold=None,
-        api_key=_embedding_key_for_config(cfg),
-    )
+    docs = load_document_chunks_ordered(str(req.documentId), max_chunks=6)
+    if not docs:
+        docs = retrieve_relevant_chunks(
+            "key definitions, facts, concepts, dates, names, and takeaways",
+            [str(req.documentId)],
+            top_k=6,
+            threshold=None,
+            api_key=_embedding_key_for_config(cfg),
+        )
     return generate_structured_flashcards(
         docs, count=req.count, language=req.language, provider_config=cfg
     )
 
 
-@app.post("/api/v1/generate/quiz")
+@app.post("/api/v1/generate/quiz", dependencies=[Depends(_verify_internal_token)])
 def generate_quiz(
     req: GenerateRequest,
     x_ai_provider: Optional[str] = Header(default=None, alias="X-AI-Provider"),
@@ -289,13 +365,15 @@ def generate_quiz(
     x_gemini_api_key: Optional[str] = Header(default=None, alias="X-Gemini-Api-Key"),
 ):
     cfg = _extract_provider_config(x_ai_provider, x_ai_api_key, x_ai_model, x_ai_base_url, x_gemini_api_key)
-    docs = retrieve_relevant_chunks(
-        "important concepts, facts, names, dates, and principles for MCQ testing",
-        [str(req.documentId)],
-        top_k=8,
-        threshold=None,
-        api_key=_embedding_key_for_config(cfg),
-    )
+    docs = load_document_chunks_ordered(str(req.documentId), max_chunks=6)
+    if not docs:
+        docs = retrieve_relevant_chunks(
+            "important concepts, facts, names, dates, and principles for MCQ testing",
+            [str(req.documentId)],
+            top_k=6,
+            threshold=None,
+            api_key=_embedding_key_for_config(cfg),
+        )
     return generate_structured_quiz(
         docs,
         count=req.count,
@@ -305,7 +383,7 @@ def generate_quiz(
     )
 
 
-@app.post("/api/v1/generate/notes")
+@app.post("/api/v1/generate/notes", dependencies=[Depends(_verify_internal_token)])
 def generate_notes(
     req: GenerateRequest,
     x_ai_provider: Optional[str] = Header(default=None, alias="X-AI-Provider"),
@@ -315,16 +393,18 @@ def generate_notes(
     x_gemini_api_key: Optional[str] = Header(default=None, alias="X-Gemini-Api-Key"),
 ):
     cfg = _extract_provider_config(x_ai_provider, x_ai_api_key, x_ai_model, x_ai_base_url, x_gemini_api_key)
-    docs = retrieve_relevant_chunks(
-        "definitions, concepts, facts, and formulas for exam revision",
-        [str(req.documentId)],
-        top_k=8,
-        api_key=_embedding_key_for_config(cfg),
-    )
+    docs = load_document_chunks_ordered(str(req.documentId), max_chunks=6)
+    if not docs:
+        docs = retrieve_relevant_chunks(
+            "definitions, concepts, facts, and formulas for exam revision",
+            [str(req.documentId)],
+            top_k=6,
+            api_key=_embedding_key_for_config(cfg),
+        )
     return generate_revision_notes(docs, language=req.language, provider_config=cfg)
 
 
-@app.post("/api/v1/generate/interview-questions")
+@app.post("/api/v1/generate/interview-questions", dependencies=[Depends(_verify_internal_token)])
 def generate_interview(
     req: GenerateRequest,
     x_ai_provider: Optional[str] = Header(default=None, alias="X-AI-Provider"),
@@ -334,12 +414,14 @@ def generate_interview(
     x_gemini_api_key: Optional[str] = Header(default=None, alias="X-Gemini-Api-Key"),
 ):
     cfg = _extract_provider_config(x_ai_provider, x_ai_api_key, x_ai_model, x_ai_base_url, x_gemini_api_key)
-    docs = retrieve_relevant_chunks(
-        "core concepts, architecture, trade-offs, and technical principles",
-        [str(req.documentId)],
-        top_k=8,
-        api_key=_embedding_key_for_config(cfg),
-    )
+    docs = load_document_chunks_ordered(str(req.documentId), max_chunks=6)
+    if not docs:
+        docs = retrieve_relevant_chunks(
+            "core concepts, architecture, trade-offs, and technical principles",
+            [str(req.documentId)],
+            top_k=6,
+            api_key=_embedding_key_for_config(cfg),
+        )
     return generate_interview_questions(
         docs,
         difficulty=req.difficulty,

@@ -2,7 +2,11 @@ package com.intellilearn.controller;
 
 import com.intellilearn.dto.LearningDtos.DocumentDto;
 import com.intellilearn.service.DocumentService;
+import org.springframework.core.io.Resource;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
@@ -28,6 +32,17 @@ public class DocumentController {
     @GetMapping("/{documentId}")
     public ResponseEntity<DocumentDto> getDocument(Authentication auth, @PathVariable Long documentId) {
         return ResponseEntity.ok(documentService.getById(auth.getName(), documentId));
+    }
+
+    @GetMapping("/{documentId}/download")
+    public ResponseEntity<Resource> downloadDocument(Authentication auth, @PathVariable Long documentId) {
+        DocumentService.DownloadPayload payload = documentService.loadPdfForDownload(auth.getName(), documentId);
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_PDF);
+        headers.setContentDisposition(
+                ContentDisposition.attachment().filename(payload.fileName()).build()
+        );
+        return ResponseEntity.ok().headers(headers).body(payload.resource());
     }
 
     @PostMapping("/upload")

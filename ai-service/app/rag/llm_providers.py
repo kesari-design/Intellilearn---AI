@@ -1,11 +1,39 @@
 from dataclasses import dataclass
+import hashlib
 import ipaddress
 import socket
+import threading
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 import httpx
 from langchain_google_genai import ChatGoogleGenerativeAI
 from app.config import settings
+
+_llm_lock = threading.Lock()
+_gemini_llm_cache: Dict[str, ChatGoogleGenerativeAI] = {}
+_shared_http_client = httpx.Client(
+    timeout=httpx.Timeout(60.0, connect=10.0),
+    follow_redirects=False,
+    limits=httpx.Limits(max_connections=40, max_keepalive_connections=20),
+)
+
+
+def _get_gemini_llm(api_key: str, model_name: str, temperature: float) -> ChatGoogleGenerativeAI:
+    key_hash = hashlib.sha256(api_key.encode("utf-8")).hexdigest()
+    cache_key = f"{key_hash}:{model_name}:{temperature}"
+    with _llm_lock:
+        cached = _gemini_llm_cache.get(cache_key)
+        if cached is not None:
+            return cached
+        if len(_gemini_llm_cache) > 64:
+            _gemini_llm_cache.clear()
+        client = ChatGoogleGenerativeAI(
+            model=model_name,
+            google_api_key=api_key,
+            temperature=temperature,
+        )
+        _gemini_llm_cache[cache_key] = client
+        return client
 
 SUPPORTED_PROVIDERS = ("GEMINI", "OPENAI", "GROQ", "ANTHROPIC", "CUSTOM")
 
@@ -428,66 +456,62 @@ def invoke_llm(
     model_name = cfg.effective_model()
 
     if prov == "GEMINI":
-        llm = ChatGoogleGenerativeAI(
-            model=model_name,
-            google_api_key=key,
-            temperature=temperature,
-        )
+        llm = _get_gemini_llm(key, model_name, temperature)
         response = llm.invoke(prompt)
         return response.content if isinstance(response.content, str) else str(response.content)
 
     # Re-validate custom Base URL right before making outbound calls (mitigates DNS rebinding)
     base_url = cfg.effective_base_url()
 
-    with httpx.Client(timeout=httpx.Timeout(60.0, connect=10.0), follow_redirects=False) as client:
-        if prov == "ANTHROPIC":
-            resp = client.post(
-                f"{base_url}/messages",
-                headers={
-                    "x-api-key": key,
-                    "anthropic-version": "2023-06-01",
-                    "Content-Type": "application/json",
-                },
-                json={
-                    "model": model_name,
-                    "max_tokens": 2048,
-                    "temperature": temperature,
-                    "messages": [{"role": "user", "content": prompt}],
-                },
-            )
-            if resp.status_code in (401, 403):
-                raise ProviderAuthError("AI_KEY_INVALID: Anthropic rejected the API key.")
-            resp.raise_for_status()
-            data = resp.json()
-            blocks = data.get("content") or []
-            parts = [
-                str(b.get("text", ""))
-                for b in blocks
-                if isinstance(b, dict) and b.get("type") == "text"
-            ]
-            return "".join(parts).strip()
-
-        # OPENAI, GROQ, CUSTOM (OpenAI-compatible)
-        chat_url = _format_chat_completions_url(base_url)
+    client = _shared_http_client
+    if prov == "ANTHROPIC":
         resp = client.post(
-            chat_url,
+            f"{base_url}/messages",
             headers={
-                "Authorization": f"Bearer {key}",
+                "x-api-key": key,
+                "anthropic-version": "2023-06-01",
                 "Content-Type": "application/json",
             },
             json={
                 "model": model_name,
+                "max_tokens": 2048,
                 "temperature": temperature,
                 "messages": [{"role": "user", "content": prompt}],
             },
         )
         if resp.status_code in (401, 403):
-            raise ProviderAuthError(f"AI_KEY_INVALID: {prov} rejected the API key.")
+            raise ProviderAuthError("AI_KEY_INVALID: Anthropic rejected the API key.")
         resp.raise_for_status()
         data = resp.json()
-        choices = data.get("choices") or []
-        if not choices:
-            raise RuntimeError("AI provider returned an empty response.")
-        message = choices[0].get("message") or {}
-        content = message.get("content", "")
-        return content if isinstance(content, str) else str(content)
+        blocks = data.get("content") or []
+        parts = [
+            str(b.get("text", ""))
+            for b in blocks
+            if isinstance(b, dict) and b.get("type") == "text"
+        ]
+        return "".join(parts).strip()
+
+    # OPENAI, GROQ, CUSTOM (OpenAI-compatible)
+    chat_url = _format_chat_completions_url(base_url)
+    resp = client.post(
+        chat_url,
+        headers={
+            "Authorization": f"Bearer {key}",
+            "Content-Type": "application/json",
+        },
+        json={
+            "model": model_name,
+            "temperature": temperature,
+            "messages": [{"role": "user", "content": prompt}],
+        },
+    )
+    if resp.status_code in (401, 403):
+        raise ProviderAuthError(f"AI_KEY_INVALID: {prov} rejected the API key.")
+    resp.raise_for_status()
+    data = resp.json()
+    choices = data.get("choices") or []
+    if not choices:
+        raise RuntimeError("AI provider returned an empty response.")
+    message = choices[0].get("message") or {}
+    content = message.get("content", "")
+    return content if isinstance(content, str) else str(content)
