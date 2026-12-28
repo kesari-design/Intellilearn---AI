@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import * as authService from '../services/authService';
 import { getGeminiKeyStatus } from '../services/geminiKeyService';
 import { USE_PROTOTYPE_DATA } from '../services/apiClient';
@@ -64,6 +64,7 @@ export function AuthProvider({ children }) {
   const [geminiKeyStatus, setGeminiKeyStatusState] = useState(() => deriveInitialKeyStatus(loadValidInitialSession()));
   const [geminiKeyLoading, setGeminiKeyLoading] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const skipNextKeyFetchRef = useRef(false);
 
   const syncUserKeyMetadata = useCallback((status) => {
     setGeminiKeyStatusState(status);
@@ -112,9 +113,13 @@ export function AuthProvider({ children }) {
     [session?.token, session?.user, syncUserKeyMetadata]
   );
 
-  // Refresh key status metadata on mount / session load (never stores plaintext key)
+  // Refresh key status metadata on mount / page reload (skip immediately after fresh login/register)
   useEffect(() => {
     if (!session?.token || !session?.user || USE_PROTOTYPE_DATA || session.user.role === 'ADMIN') {
+      return;
+    }
+    if (skipNextKeyFetchRef.current) {
+      skipNextKeyFetchRef.current = false;
       return;
     }
     refreshGeminiKeyStatus({ revalidate: false });
@@ -154,6 +159,7 @@ export function AuthProvider({ children }) {
     try {
       const result = await authService.login(credentials);
       const nextSession = { token: result.token, user: result.user };
+      skipNextKeyFetchRef.current = true;
       setSession(nextSession);
       setGeminiKeyStatusState(deriveInitialKeyStatus(nextSession));
       return result;
@@ -167,6 +173,7 @@ export function AuthProvider({ children }) {
     try {
       const result = await authService.register(payload);
       const nextSession = { token: result.token, user: result.user };
+      skipNextKeyFetchRef.current = true;
       setSession(nextSession);
       setGeminiKeyStatusState(deriveInitialKeyStatus(nextSession));
       return result;

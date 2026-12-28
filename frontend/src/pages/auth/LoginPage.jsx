@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Lock, Mail, Sparkles } from 'lucide-react';
 import { AuthLayout } from '../../layouts/AuthLayout';
@@ -7,7 +7,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { isStrongPassword, isValidEmail } from '../../utils/validators';
-import { USE_PROTOTYPE_DATA } from '../../services/apiClient';
+import { API_BASE_URL, USE_PROTOTYPE_DATA } from '../../services/apiClient';
 import { getDemoStudentCredentials } from '../../services/authService';
 
 export default function LoginPage() {
@@ -24,6 +24,12 @@ export default function LoginPage() {
   const [formError, setFormError] = useState('');
 
   const from = location.state?.from?.pathname || '/app/dashboard';
+
+  // Pre-warm the backend API silently while the user enters credentials
+  useEffect(() => {
+    if (USE_PROTOTYPE_DATA) return;
+    fetch(`${API_BASE_URL}/health`, { method: 'GET' }).catch(() => {});
+  }, []);
 
   const validate = () => {
     const next = {};

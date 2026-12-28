@@ -8,27 +8,36 @@ import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClient;
+
+import java.util.concurrent.atomic.AtomicLong;
 
 @Service
 public class AuthService {
+    private static final long AI_WARMUP_COOLDOWN_MS = 60_000L;
+
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final AuthenticationManager authenticationManager;
     private final GeminiKeyService geminiKeyService;
+    private final RestClient aiServiceClient;
+    private final AtomicLong lastAiWarmupMs = new AtomicLong(0L);
 
     public AuthService(
             UserRepository userRepository,
             PasswordEncoder passwordEncoder,
             JwtService jwtService,
             AuthenticationManager authenticationManager,
-            GeminiKeyService geminiKeyService
+            GeminiKeyService geminiKeyService,
+            RestClient aiServiceClient
     ) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
         this.authenticationManager = authenticationManager;
         this.geminiKeyService = geminiKeyService;
+        this.aiServiceClient = aiServiceClient;
     }
 
     public AuthResponse register(RegisterRequest req) {
@@ -45,6 +54,7 @@ public class AuthService {
         user.setPreferredLang("en");
         User saved = userRepository.save(user);
 
+        triggerAiServiceWarmup();
         String token = jwtService.generateToken(saved.getId(), saved.getEmail(), saved.getRole().name());
         return new AuthResponse(token, toUserDto(saved));
     }
@@ -55,14 +65,28 @@ public class AuthService {
 
         User user = userRepository.findByEmail(email)
                 .orElseThrow(() -> new IllegalArgumentException("Invalid email or password."));
-        if (user.getRole() == User.Role.STUDENT
-                && user.getGeminiApiKeyEncrypted() != null
-                && !user.getGeminiApiKeyEncrypted().isBlank()) {
-            // Re-validate saved student key on login so revoked/invalid keys route back to onboarding
-            geminiKeyService.getStatusForUser(user, true);
-        }
+        // Never block login on remote FastAPI + external LLM calls (adds 10-120s on free-tier sleep).
+        // Use persisted validity state here; revoked keys are caught immediately on the next AI call.
+        triggerAiServiceWarmup();
         String token = jwtService.generateToken(user.getId(), user.getEmail(), user.getRole().name());
         return new AuthResponse(token, toUserDto(user));
+    }
+
+    private void triggerAiServiceWarmup() {
+        long now = System.currentTimeMillis();
+        long prev = lastAiWarmupMs.get();
+        if (now - prev < AI_WARMUP_COOLDOWN_MS || !lastAiWarmupMs.compareAndSet(prev, now)) {
+            return;
+        }
+        Thread warmup = new Thread(() -> {
+            try {
+                aiServiceClient.get().uri("/health").retrieve().toBodilessEntity();
+            } catch (Exception ignored) {
+                // Best-effort non-blocking wake-up ping for free-tier AI microservice
+            }
+        }, "ai-service-warmup");
+        warmup.setDaemon(true);
+        warmup.start();
     }
 
     private UserDto toUserDto(User u) {
