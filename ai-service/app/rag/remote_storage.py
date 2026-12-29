@@ -47,10 +47,10 @@ def _object_endpoint(obj_path: str) -> str:
 
 def _auth_headers(extra: Optional[dict] = None) -> dict:
     key = (settings.supabase_service_role_key or "").strip()
-    headers = {
-        "Authorization": f"Bearer {key}",
-        "apikey": key,
-    }
+    headers = {"apikey": key}
+    # Modern Supabase sb_secret_ keys authenticate strictly via apikey; legacy JWT keys also use Bearer.
+    if not key.startswith("sb_"):
+        headers["Authorization"] = f"Bearer {key}"
     if extra:
         headers.update(extra)
     return headers

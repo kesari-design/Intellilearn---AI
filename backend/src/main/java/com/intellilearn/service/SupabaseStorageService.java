@@ -65,13 +65,15 @@ public class SupabaseStorageService {
                 return false;
             }
             String endpoint = objectEndpoint(objPath);
-            client.post()
+            RestClient.RequestBodySpec req = client.post()
                     .uri(endpoint)
-                    .header("Authorization", "Bearer " + serviceRoleKey)
                     .header("apikey", serviceRoleKey)
                     .header("x-upsert", "true")
-                    .contentType(MediaType.APPLICATION_PDF)
-                    .body(new FileSystemResource(localFile))
+                    .contentType(MediaType.APPLICATION_PDF);
+            if (!serviceRoleKey.startsWith("sb_")) {
+                req.header("Authorization", "Bearer " + serviceRoleKey);
+            }
+            req.body(new FileSystemResource(localFile))
                     .retrieve()
                     .toBodilessEntity();
             return true;
@@ -88,12 +90,13 @@ public class SupabaseStorageService {
         String objPath = pdfObjectPath(userId, documentId);
         try {
             String endpoint = objectEndpoint(objPath);
-            byte[] bytes = client.get()
+            RestClient.RequestHeadersSpec<?> req = client.get()
                     .uri(endpoint)
-                    .header("Authorization", "Bearer " + serviceRoleKey)
-                    .header("apikey", serviceRoleKey)
-                    .retrieve()
-                    .body(byte[].class);
+                    .header("apikey", serviceRoleKey);
+            if (!serviceRoleKey.startsWith("sb_")) {
+                req.header("Authorization", "Bearer " + serviceRoleKey);
+            }
+            byte[] bytes = req.retrieve().body(byte[].class);
             if (bytes == null || bytes.length == 0) {
                 return false;
             }
@@ -115,12 +118,13 @@ public class SupabaseStorageService {
         String objPath = pdfObjectPath(userId, documentId);
         try {
             String endpoint = objectEndpoint(objPath);
-            client.delete()
+            RestClient.RequestHeadersSpec<?> req = client.delete()
                     .uri(endpoint)
-                    .header("Authorization", "Bearer " + serviceRoleKey)
-                    .header("apikey", serviceRoleKey)
-                    .retrieve()
-                    .toBodilessEntity();
+                    .header("apikey", serviceRoleKey);
+            if (!serviceRoleKey.startsWith("sb_")) {
+                req.header("Authorization", "Bearer " + serviceRoleKey);
+            }
+            req.retrieve().toBodilessEntity();
         } catch (Exception ex) {
             // Best-effort cleanup (object may already be absent)
             log.debug("Supabase PDF delete skipped for doc id={}: {}", documentId, ex.getClass().getSimpleName());
