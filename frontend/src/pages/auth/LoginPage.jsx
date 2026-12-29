@@ -164,6 +164,12 @@ export default function LoginPage() {
           {t('auth.signIn')}
         </Button>
 
+        {!USE_PROTOTYPE_DATA ? (
+          <p className="text-center text-[11px] leading-relaxed text-ink-muted">
+            {t('auth.coldStartHint')}
+          </p>
+        ) : null}
+
         <p className="pt-2 text-center text-sm text-ink-secondary">
           {t('auth.noAccount')}{' '}
           <Link to="/register" className="font-semibold text-primary hover:text-primary-hover transition-smooth">

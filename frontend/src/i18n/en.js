@@ -137,6 +137,8 @@ const en = {
     passwordStrengthStrong: 'Strong password',
     sendAnother: 'Send to another email',
     invalidCredentials: 'Invalid email or password.',
+    coldStartHint:
+      'Hosted on free-tier cloud servers: after idle time, the first sign-in may take ~45–60s to wake up.',
     emailExists: 'An account with this email already exists in this browser.',
   },
   landing: {
