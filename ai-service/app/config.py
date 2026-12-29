@@ -15,6 +15,10 @@ class Settings(BaseSettings):
     default_top_k: int = 4
     # Optional shared secret between Spring Boot and FastAPI (enforced when non-empty in production)
     internal_api_token: str = ""
+    # Optional persistent Supabase Storage (private bucket) for FAISS index archives on ephemeral hosts
+    supabase_url: str = ""
+    supabase_service_role_key: str = ""
+    supabase_bucket: str = "intellilearn-files"
 
     class Config:
         env_file = ".env"

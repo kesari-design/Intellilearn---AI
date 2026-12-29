@@ -42,6 +42,7 @@ public class DocumentService {
     private final UserRepository userRepository;
     private final RestClient aiServiceClient;
     private final GeminiKeyService geminiKeyService;
+    private final SupabaseStorageService supabaseStorage;
 
     @Value("${intellilearn.storage.upload-dir}")
     private String uploadDir;
@@ -53,7 +54,8 @@ public class DocumentService {
             FlashcardRepository flashcardRepository,
             UserRepository userRepository,
             RestClient aiServiceRestClient,
-            GeminiKeyService geminiKeyService
+            GeminiKeyService geminiKeyService,
+            SupabaseStorageService supabaseStorage
     ) {
         this.documentRepository = documentRepository;
         this.summaryRepository = summaryRepository;
@@ -62,6 +64,7 @@ public class DocumentService {
         this.userRepository = userRepository;
         this.aiServiceClient = aiServiceRestClient;
         this.geminiKeyService = geminiKeyService;
+        this.supabaseStorage = supabaseStorage;
     }
 
     public List<DocumentDto> listForUser(String email) {
@@ -101,6 +104,7 @@ public class DocumentService {
         entity.setSizeBytes(file.getSize());
         entity.setStatus(DocumentEntity.Status.PROCESSING);
         DocumentEntity saved = documentRepository.save(entity);
+        supabaseStorage.uploadPdf(user.getId(), saved.getId(), target);
 
         runAiIngestion(saved);
         return toDto(documentRepository.save(saved));
@@ -128,8 +132,8 @@ public class DocumentService {
         if (doc.getStoragePath() == null || doc.getStoragePath().isBlank()) {
             throw new IllegalArgumentException("Document file is unavailable.");
         }
-        Path path = Paths.get(doc.getStoragePath()).toAbsolutePath();
-        if (!Files.exists(path)) {
+        Path path = resolveOrRestoreLocalPdf(doc);
+        if (path == null || !Files.exists(path)) {
             throw new IllegalArgumentException("Document file is missing from storage. Please re-upload this PDF.");
         }
         String safeFileName = (doc.getFileName() == null || doc.getFileName().isBlank())
@@ -166,6 +170,7 @@ public class DocumentService {
         } catch (IOException ignored) {
             // Proceed removing DB record even if local file already removed
         }
+        supabaseStorage.deletePdf(user.getId(), doc.getId());
         try {
             aiServiceClient.delete().uri("/documents/{documentId}", doc.getId()).retrieve().toBodilessEntity();
         } catch (Exception ignored) {
@@ -177,10 +182,32 @@ public class DocumentService {
         documentRepository.delete(doc);
     }
 
+    private Path resolveOrRestoreLocalPdf(DocumentEntity doc) {
+        Path existing = (doc.getStoragePath() != null && !doc.getStoragePath().isBlank())
+                ? Paths.get(doc.getStoragePath()).toAbsolutePath()
+                : null;
+        if (existing != null && Files.exists(existing)) {
+            return existing;
+        }
+        if (!supabaseStorage.isEnabled() || doc.getUser() == null || doc.getId() == null) {
+            return existing;
+        }
+        Path restoreTarget = existing != null
+                ? existing
+                : Paths.get(uploadDir, String.valueOf(doc.getUser().getId()), doc.getId() + ".pdf").toAbsolutePath();
+        if (supabaseStorage.downloadPdfTo(doc.getUser().getId(), doc.getId(), restoreTarget)) {
+            return restoreTarget;
+        }
+        return null;
+    }
+
     @SuppressWarnings("unchecked")
     private void runAiIngestion(DocumentEntity doc) {
         try {
-            Path absPath = Paths.get(doc.getStoragePath()).toAbsolutePath();
+            Path absPath = resolveOrRestoreLocalPdf(doc);
+            if (absPath == null || !Files.exists(absPath)) {
+                throw new IllegalStateException("PDF file is missing from local and persistent storage.");
+            }
             String provider = geminiKeyService.resolveProvider(doc.getUser());
             String apiKey = "GEMINI".equals(provider)
                     ? geminiKeyService.getOptionalDecryptedKey(doc.getUser())

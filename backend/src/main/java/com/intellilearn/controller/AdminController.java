@@ -5,6 +5,7 @@ import com.intellilearn.entity.DocumentEntity;
 import com.intellilearn.entity.QuizAttemptEntity;
 import com.intellilearn.entity.User;
 import com.intellilearn.repository.*;
+import com.intellilearn.service.SupabaseStorageService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Sort;
@@ -35,6 +36,7 @@ public class AdminController {
     private final StudyTaskRepository studyTaskRepository;
     private final LearningActivityLogRepository activityLogRepository;
     private final RestClient aiServiceClient;
+    private final SupabaseStorageService supabaseStorage;
 
     public AdminController(
             UserRepository userRepository,
@@ -47,7 +49,8 @@ public class AdminController {
             BookmarkRepository bookmarkRepository,
             StudyTaskRepository studyTaskRepository,
             LearningActivityLogRepository activityLogRepository,
-            RestClient aiServiceRestClient
+            RestClient aiServiceRestClient,
+            SupabaseStorageService supabaseStorage
     ) {
         this.userRepository = userRepository;
         this.documentRepository = documentRepository;
@@ -60,6 +63,7 @@ public class AdminController {
         this.studyTaskRepository = studyTaskRepository;
         this.activityLogRepository = activityLogRepository;
         this.aiServiceClient = aiServiceRestClient;
+        this.supabaseStorage = supabaseStorage;
     }
 
     @GetMapping("/stats")
@@ -158,6 +162,7 @@ public class AdminController {
             } catch (IOException ex) {
                 log.warn("Could not delete stored PDF file for document id={}", docId);
             }
+            supabaseStorage.deletePdf(userId, docId);
             try {
                 aiServiceClient.delete().uri("/documents/{documentId}", docId).retrieve().toBodilessEntity();
             } catch (Exception ex) {

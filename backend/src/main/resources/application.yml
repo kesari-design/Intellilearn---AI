@@ -41,3 +41,8 @@ intellilearn:
   gemini:
     # Optional dedicated secret for AES-256-GCM encryption of per-student Gemini API keys
     encryption-key: ${GEMINI_ENCRYPTION_KEY:}
+  supabase:
+    # Optional private Supabase Storage bucket for persistent PDFs on ephemeral hosts
+    url: ${SUPABASE_URL:}
+    service-role-key: ${SUPABASE_SERVICE_ROLE_KEY:}
+    bucket: ${SUPABASE_BUCKET:intellilearn-files}

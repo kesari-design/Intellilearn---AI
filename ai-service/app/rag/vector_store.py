@@ -8,6 +8,11 @@ from langchain_community.vectorstores import FAISS
 from langchain_core.documents import Document
 from app.config import settings
 from app.rag.embeddings import get_embedding_model
+from app.rag.remote_storage import (
+    delete_index_archive,
+    download_index_archive,
+    upload_index_archive,
+)
 
 _cache_lock = threading.Lock()
 _faiss_store_cache: Dict[str, Tuple[float, FAISS]] = {}
@@ -29,8 +34,10 @@ def _load_cached_store(document_id: str, embeddings) -> Optional[FAISS]:
     path = _index_path(str(document_id))
     faiss_file = os.path.join(path, "index.faiss")
     if not os.path.exists(faiss_file):
-        _invalidate_doc_cache(document_id)
-        return None
+        # Lazily restore archived FAISS index from Supabase Storage after ephemeral container restarts
+        if not download_index_archive(str(document_id), path) or not os.path.exists(faiss_file):
+            _invalidate_doc_cache(document_id)
+            return None
     mtime = os.path.getmtime(faiss_file)
     with _cache_lock:
         cached = _faiss_store_cache.get(str(document_id))
@@ -73,13 +80,16 @@ def index_document_chunks(
         return 0
     embeddings = get_embedding_model(api_key=api_key)
     store = FAISS.from_documents(chunks, embeddings)
-    store.save_local(_index_path(str(document_id)))
+    path = _index_path(str(document_id))
+    store.save_local(path)
+    upload_index_archive(str(document_id), path)
     _invalidate_doc_cache(str(document_id))
     return len(chunks)
 
 
 def delete_document_index(document_id: str) -> bool:
     _invalidate_doc_cache(document_id)
+    delete_index_archive(str(document_id))
     path = _index_path(str(document_id))
     if os.path.exists(path):
         shutil.rmtree(path, ignore_errors=True)
@@ -154,7 +164,8 @@ def load_document_chunks_ordered(
     path = _index_path(str(document_id))
     pkl_path = os.path.join(path, "index.pkl")
     if not os.path.exists(pkl_path):
-        return []
+        if not download_index_archive(str(document_id), path) or not os.path.exists(pkl_path):
+            return []
     import pickle
     try:
         with open(pkl_path, "rb") as f:

@@ -57,3 +57,7 @@ intellilearn:
     encryption-key: ${GEMINI_ENCRYPTION_KEY}
   swagger:
     enabled: ${SWAGGER_ENABLED:false}
+  supabase:
+    url: ${SUPABASE_URL:}
+    service-role-key: ${SUPABASE_SERVICE_ROLE_KEY:}
+    bucket: ${SUPABASE_BUCKET:intellilearn-files}

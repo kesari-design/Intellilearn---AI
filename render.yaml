@@ -27,6 +27,13 @@ services:
       # Set to https://<your-backend>.onrender.com (no trailing slash)
       - key: ALLOWED_ORIGINS
         sync: false
+      # Optional: Private Supabase Storage bucket for persistent FAISS index archives
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SUPABASE_BUCKET
+        value: intellilearn-files
 
   - type: web
     name: intellilearn-backend
@@ -81,3 +88,10 @@ services:
         sync: false
       - key: ADMIN_NAME
         value: IntelliLearn Admin
+      # Optional: Private Supabase Storage bucket for persistent PDF uploads
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SUPABASE_BUCKET
+        value: intellilearn-files

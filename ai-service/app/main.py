@@ -22,6 +22,7 @@ from app.rag.vector_store import (
     retrieve_relevant_chunks,
     retrieve_scored_chunks,
 )
+from app.rag.remote_storage import is_enabled as is_remote_storage_enabled
 from app.rag.chain import answer_with_rag
 from app.rag.llm_providers import (
     ProviderConfig,
@@ -112,6 +113,7 @@ def health():
         "embeddingModel": active_emb_model,
         "similarityThreshold": settings.similarity_threshold,
         "geminiConfigured": settings.has_valid_gemini_key(),
+        "persistentStorage": is_remote_storage_enabled(),
     }
 
 
